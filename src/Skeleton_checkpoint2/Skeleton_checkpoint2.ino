@@ -4,6 +4,9 @@
 #include <Adafruit_PWMServoDriver.h>
 #include <atomic>
 #include <Adafruit_TCS34725.h>
+#include <LiquidCrystal_I2C.h>
+
+LiquidCyrstal_I2C lcd(0x27, 16, 2); //find actual I2C address
 
 Adafruit_PWMServoDriver pwm(0x40);
 
@@ -16,7 +19,7 @@ Adafruit_PWMServoDriver pwm(0x40);
 // buttons - change pins if needed
 #define START_BUTTON 27
 #define STOP_BUTTON 26
-#define EMERGENCY_BUTTON 25
+#define EMERGENCY_BUTTON 4
 
 // yaw positions depending on bin location
 const int YAW_HOME = 100;
@@ -57,6 +60,7 @@ const int YAW_SCALE_MAX = 360;
 const int MOVE_STEP_MS = 20;
 const int SENSOR_POLL_MS = 50;
 const int BUTTON_POLL_MS = 10;
+const int DISPLAY_POLL_MS = 250;
 
 // motor types
 enum MotorType {
@@ -85,6 +89,8 @@ enum RobotState {
   PAUSED,
   ERROR_STATE
 };
+
+
 
 // motor command sent through the queue
 struct MotorCommand {
@@ -116,6 +122,7 @@ const int ECHO = 18;
 
 //color sensor initializiation
 Adafruit_TCS34725 tcs(TCS34725_INTEGRATIONTIME_50MS, TCS34725_GAIN_4X); //arguments to be tuned
+
 
 // ------------------------------------------
 // pwm conversion
@@ -669,22 +676,62 @@ void SafetyTask(void *parameter) {
 }
 
 // ------------------------------------------
+// freertos display task - priority 1
+// ------------------------------------------
+
+void displayTask(void *parameter) {
+  for(;;) {
+    if(RobotState == IDLE) {
+      lcd.print("IDLE");
+    }
+    if(RobotState == WAITING_FOR_OBJECT) {
+      lcd.print("WAITING FOR OBJECT");
+    }
+    if(RobotState == READING_COLOR) {
+      lcd.print("READING COLOR");
+    }
+    if(RobotState == DEPOSITING) {
+      lcd.print("DEPOSITING");
+    }
+    if(RobotState == CHECKING_NEXT_OBJECT) {
+      lcd.print("CHECKING NEXT OBJECT");
+    }
+    if(RobotState == RETURNING_HOME) {
+      lcd.print("WAITING FOR OBJECT");
+    }
+    if(RobotState == PAUSED) {
+      lcd.print("PAUSED");
+    }
+    if(RobotState == ERROR_STATE) {
+      lcd.print("ERROR");
+    }
+    vTaskDelay(pdMS_TO_TICKS(DISPLAY_POLL_MS));
+  }
+}
+
+// ------------------------------------------
 // setup
 // ------------------------------------------
 
 void setup() {
   Serial.begin(115200);
 
-  // initialize buttons
-  pinMode(START_BUTTON, INPUT_PULLUP);
-  pinMode(STOP_BUTTON, INPUT_PULLUP);
-  pinMode(EMERGENCY_BUTTON, INPUT_PULLUP);
+  
 
   // do not arm if emergency is active at startup
   if (digitalRead(EMERGENCY_BUTTON) == LOW) {
     emergencyStop.store(true);
     Serial.println("emergency stop active");
   }
+
+  //initialize display
+  lcd init();
+  lcd.backlight();
+
+  // initialize buttons
+  pinMode(START_BUTTON, INPUT_PULLUP);
+  pinMode(STOP_BUTTON, INPUT_PULLUP);
+  pinMode(EMERGENCY_BUTTON, INPUT_PULLUP);
 
   //initialize ultrasonic sensor
   pinMode(TRIG, OUTPUT);
@@ -770,6 +817,17 @@ void setup() {
     4096,
     NULL,
     4,
+    NULL,
+    1
+  );
+
+  // display task
+  BaseType_t displayOK = xTaskCreatePinnedToCore(
+    DisplayTask,
+    "Display",
+    4096,
+    NULL,
+    1,
     NULL,
     1
   );
